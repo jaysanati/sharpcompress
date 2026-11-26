@@ -331,10 +331,23 @@ internal partial class Unpack
         return ReadCode > 0 || Inp.InAddr < ReadTop;
     }
 
+    // A filter can defer every byte of a file that exactly fills the window.
+    // Once UnpPtr wraps, distinguish that full window from an empty one.
+    private bool HasFullFirstWindow() =>
+        !Fragmented
+        && firstWindowDone
+        && UnpPtr == 0
+        && WrPtr == 0
+        && WrittenFileSize == 0
+        && DestUnpSize == MaxWinSize
+        && fileHeader.IsSolidArchive == false
+        && !fileHeader.IsSolid;
+
     private void UnpWriteBuf()
     {
         var WrittenBorder = WrPtr;
-        var FullWriteSize = (UnpPtr - WrittenBorder) & MaxWinMask;
+        var FullFirstWindow = HasFullFirstWindow();
+        var FullWriteSize = FullFirstWindow ? MaxWinSize : (UnpPtr - WrittenBorder) & MaxWinMask;
         var WriteSizeLeft = FullWriteSize;
         var NotAllFiltersProcessed = false;
         //for (size_t I=0;I<Filters.Count;I++)
@@ -513,7 +526,8 @@ internal partial class Unpack
         if (!NotAllFiltersProcessed) // Only if all filters are processed.
         {
             // Write data left after last filter.
-            UnpWriteArea(WrittenBorder, UnpPtr);
+            var EndPtr = FullFirstWindow && WriteSizeLeft > 0 ? MaxWinSize : UnpPtr;
+            UnpWriteArea(WrittenBorder, EndPtr);
             WrPtr = UnpPtr;
         }
 

@@ -309,7 +309,8 @@ internal partial class Unpack
     private async ValueTask UnpWriteBufAsync(CancellationToken cancellationToken = default)
     {
         var WrittenBorder = WrPtr;
-        var FullWriteSize = (UnpPtr - WrittenBorder) & MaxWinMask;
+        var FullFirstWindow = HasFullFirstWindow();
+        var FullWriteSize = FullFirstWindow ? MaxWinSize : (UnpPtr - WrittenBorder) & MaxWinMask;
         var WriteSizeLeft = FullWriteSize;
         var NotAllFiltersProcessed = false;
 
@@ -461,7 +462,8 @@ internal partial class Unpack
 
         if (!NotAllFiltersProcessed)
         {
-            await UnpWriteAreaAsync(WrittenBorder, UnpPtr, cancellationToken).ConfigureAwait(false);
+            var EndPtr = FullFirstWindow && WriteSizeLeft > 0 ? MaxWinSize : UnpPtr;
+            await UnpWriteAreaAsync(WrittenBorder, EndPtr, cancellationToken).ConfigureAwait(false);
             WrPtr = UnpPtr;
         }
 

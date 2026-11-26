@@ -276,6 +276,61 @@ public class RarDecoderBoundsTests : TestBase
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public async Task Rar5_Filter_Can_Span_The_Entire_Capped_Window(bool useAsync)
+    {
+        using var unpack = new Unpack5();
+        const int size = 0x40000;
+        const long declaredWindow = 1L << 20;
+        var header = Header(50, size);
+        header.IsSolidArchive = false;
+        Property(header, "WindowSize", declaredWindow);
+        Set(unpack, "fileHeader", header);
+        Set(unpack, "DestUnpSize", (long)size);
+        using var output = new MemoryStream();
+        Set(unpack, "writeStream", output);
+        Call(unpack, "Init", declaredWindow, false);
+        Assert.Equal((uint)size, Get<uint>(unpack, "MaxWinSize"));
+
+        // The filter waits until its entire block is available. The last
+        // match then brings the unpack pointer back to the same position
+        // as the write pointer, with a full window pending.
+        Get<byte[]>(unpack, "Window").AsSpan(0, size - 2).Fill(1);
+        Set(unpack, "UnpPtr", (uint)(size - 2));
+        Get<List<SharpCompress.Compressors.Rar.UnpackV2017.UnpackFilter>>(unpack, "Filters")
+            .Add(
+                new SharpCompress.Compressors.Rar.UnpackV2017.UnpackFilter
+                {
+                    Type = 0,
+                    BlockLength = size,
+                    Channels = 1,
+                }
+            );
+        await WritePending();
+        Assert.Equal(0, output.Length);
+
+        Call(unpack, "CopyString", 2u, 1u);
+        Assert.Equal(0u, Get<uint>(unpack, "UnpPtr"));
+        await WritePending();
+
+        var expected = Enumerable.Range(1, size).Select(i => unchecked((byte)-i)).ToArray();
+        Assert.Equal(expected, output.ToArray());
+
+        async ValueTask WritePending()
+        {
+            if (useAsync)
+            {
+                await (ValueTask)Call(unpack, "UnpWriteBufAsync", CancellationToken.None)!;
+            }
+            else
+            {
+                Call(unpack, "UnpWriteBuf");
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public async Task Rar3_First_Solid_Entry_Has_An_Initialized_Window(bool useAsync)
     {
         using var unpack = new Unpack3();
@@ -424,7 +479,9 @@ public class RarDecoderBoundsTests : TestBase
             }
             else
             {
-                Assert.Throws<DictionarySizeLimitExceededException>(() => model.DecodeInit(unpack, 0));
+                Assert.Throws<DictionarySizeLimitExceededException>(() =>
+                    model.DecodeInit(unpack, 0)
+                );
             }
             Assert.Equal(0, model.SubAlloc.GetAllocatedMemory());
         }
@@ -465,7 +522,9 @@ public class RarDecoderBoundsTests : TestBase
             {
                 using var reader = RarReader.OpenReader(source, options);
                 while (reader.MoveToNextEntry() && reader.Entry.IsDirectory) { }
-                Assert.Throws<DictionarySizeLimitExceededException>(() => reader.WriteEntryTo(Stream.Null));
+                Assert.Throws<DictionarySizeLimitExceededException>(() =>
+                    reader.WriteEntryTo(Stream.Null)
+                );
             }
             Assert.True(source.CanRead);
         }

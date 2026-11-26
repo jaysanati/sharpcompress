@@ -90,19 +90,9 @@ internal sealed partial class Unpack : BitInput
 
     private void Init(long requestedSize, bool Solid)
     {
-        if (requestedSize > int.MaxValue)
+        if (requestedSize <= 0)
         {
-            throw new NotSupportedException($"RAR dictionary too large: {requestedSize} bytes.");
-        }
-        var WinSize = (size_t)requestedSize;
-        // If 32-bit RAR unpacks an archive with 4 GB dictionary, the window size
-        // will be 0 because of size_t overflow. Let's issue the memory error.
-        if (WinSize == 0)
-        //ErrHandler.MemoryError();
-        {
-            throw new InvalidFormatException(
-                "invalid window size (possibly due to a rar file with a 4GB being unpacked on a 32-bit platform)"
-            );
+            throw new InvalidFormatException("Invalid RAR window size.");
         }
 
         // Minimum window size must be at least twice more than maximum possible
@@ -110,28 +100,43 @@ internal sealed partial class Unpack : BitInput
         // smaller, we can have a block with never cleared flt->NextWindow flag
         // in UnpWriteBuf(). Minimum window size 0x20000 would be enough, but let's
         // use 0x40000 for extra safety and possible filter area size expansion.
-        const size_t MinAllocSize = 0x40000;
-        if (WinSize < MinAllocSize)
+        const long MinAllocSize = 0x40000;
+        var windowSize = Math.Max(requestedSize, MinAllocSize);
+
+        // The first file in a solid stream has its file-level solid flag clear.
+        // Only an archive known to be non-solid allows us to size by the entry.
+        var canLimitWindow =
+            fileHeader.IsSolidArchive == false && !Solid && !fileHeader.IsUnpackedSizeUnknown;
+        if (canLimitWindow && fileHeader.UncompressedSize < windowSize)
         {
-            WinSize = MinAllocSize;
+            // A valid match starts in bytes this file already produced. Round up
+            // to a power of two so the circular window can still use a mask.
+            windowSize = MinAllocSize;
+            while (windowSize < fileHeader.UncompressedSize)
+            {
+                windowSize <<= 1;
+            }
         }
 
-        // Validate before renting or reusing a solid window. The RAR5 header can
-        // request a huge dictionary even when there are no compressed bytes.
-        DictionarySizeLimits.Validate(
-            WinSize,
-            fileHeader.IsRar5 ? DictionarySizeLimits.Rar5 : DictionarySizeLimits.Rar4,
-            fileHeader.IsRar5 ? "RAR5" : "RAR4"
-        );
+        // Preserve the unsupported-size error for a dictionary that cannot be
+        // capped. For independent entries, apply the limit to the effective size.
+        if (canLimitWindow || windowSize <= int.MaxValue)
+        {
+            DictionarySizeLimits.Validate(
+                windowSize,
+                fileHeader.IsRar5 ? DictionarySizeLimits.Rar5 : DictionarySizeLimits.Rar4,
+                fileHeader.IsRar5 ? "RAR5" : "RAR4"
+            );
+        }
+        if (windowSize > int.MaxValue)
+        {
+            throw new NotSupportedException($"RAR dictionary too large: {windowSize} bytes.");
+        }
 
+        var WinSize = (size_t)windowSize;
         if (WinSize <= MaxWinSize) // Use the already allocated window.
         {
             return;
-        }
-
-        if (WinSize > int.MaxValue)
-        {
-            throw new InvalidFormatException("RAR window exceeds the supported array size.");
         }
 
         // Archiving code guarantees that window size does not grow in the same

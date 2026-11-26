@@ -40,12 +40,14 @@ public class RarDictionarySizeLimitTests
 
     [Theory]
     [MemberData(nameof(Payloads))]
-    public async Task Rar5_Huge_Window_Is_Rejected_Before_Decoding(
+    public async Task Rar5_Effective_Window_Is_Rejected_Before_Decoding(
         string hex,
         bool archiveApi,
         bool useAsync
     )
     {
+        using var limits = new DictionarySizeLimitScope();
+        DictionarySizeLimits.Rar5 = 128L << 10;
         var bytes = DecodeHex(hex);
         Assert.Equal(72, bytes.Length);
         using var input = new MemoryStream(bytes);
@@ -102,7 +104,7 @@ public class RarDictionarySizeLimitTests
         DictionarySizeLimitTests.AssertLimit(
             exception,
             "RAR5",
-            hex == Rar256MiB ? 256L << 20 : 1L << 30,
+            256L << 10,
             DictionarySizeLimits.Rar5
         );
         Assert.Contains("RAR5 dictionary size", exception.Message);

@@ -407,6 +407,8 @@ internal partial class FileHeader : RarHeader
 
     public bool IsSolid { get; private set; }
 
+    internal bool? IsSolidArchive { get; set; }
+
     public byte RedirType { get; private set; }
     public bool IsRedir => RedirType != 0;
     public byte RedirFlags { get; private set; }

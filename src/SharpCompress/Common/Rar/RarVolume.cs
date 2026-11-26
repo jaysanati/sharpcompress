@@ -59,6 +59,7 @@ public abstract class RarVolume : Volume
                 case HeaderType.File:
                     {
                         var fh = (FileHeader)header;
+                        fh.IsSolidArchive = ArchiveHeader?.IsSolid;
                         if (_maxCompressionAlgorithm < fh.CompressionAlgorithm)
                         {
                             _maxCompressionAlgorithm = fh.CompressionAlgorithm;
@@ -122,6 +123,7 @@ public abstract class RarVolume : Volume
                 case HeaderType.File:
                     {
                         var fh = (FileHeader)header;
+                        fh.IsSolidArchive = ArchiveHeader?.IsSolid;
                         if (_maxCompressionAlgorithm < fh.CompressionAlgorithm)
                         {
                             _maxCompressionAlgorithm = fh.CompressionAlgorithm;
