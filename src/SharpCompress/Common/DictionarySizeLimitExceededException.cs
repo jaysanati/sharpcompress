@@ -6,9 +6,20 @@ namespace SharpCompress.Common;
 public sealed class DictionarySizeLimitExceededException : InvalidFormatException
 {
     public DictionarySizeLimitExceededException(string format, long requestedSize, long maximumSize)
-        : base(
+        : this(
+            format,
+            requestedSize,
+            maximumSize,
             $"{format} dictionary size {requestedSize} is invalid or exceeds the maximum of {maximumSize} bytes."
-        )
+        ) { }
+
+    internal DictionarySizeLimitExceededException(
+        string format,
+        long requestedSize,
+        long maximumSize,
+        string message
+    )
+        : base(message)
     {
         Format = format;
         RequestedSize = requestedSize;

@@ -1,6 +1,7 @@
 using System;
 using System.Buffers.Binary;
 using System.Text;
+using SharpCompress.Compressors.Xz;
 
 namespace SharpCompress.Common.Zip.Headers;
 
@@ -34,25 +35,11 @@ internal class ExtraData
 internal sealed class ExtraUnicodePathExtraField : ExtraData
 {
     public ExtraUnicodePathExtraField(ExtraDataType type, ushort length, byte[] dataBytes)
-        : base(type, length, dataBytes)
-    {
-        if (length < 5 || dataBytes.Length < length)
-        {
-            throw new InvalidFormatException("Unicode Path extra field is too short.");
-        }
-    }
+        : base(type, length, dataBytes) { }
 
     internal byte Version => DataBytes[0];
 
-    internal byte[] NameCrc32
-    {
-        get
-        {
-            var crc = new byte[4];
-            Buffer.BlockCopy(DataBytes, 1, crc, 0, 4);
-            return crc;
-        }
-    }
+    internal uint NameCrc32 => BinaryPrimitives.ReadUInt32LittleEndian(DataBytes.AsSpan(1, 4));
 
     internal string UnicodeName
     {
@@ -63,6 +50,28 @@ internal sealed class ExtraUnicodePathExtraField : ExtraData
             var nameStr = Encoding.UTF8.GetString(DataBytes, 5, length);
             return nameStr;
         }
+    }
+
+    // APPNOTE 4.6.9: the field only applies when its version is 1 and its CRC
+    // matches the File Name field it was written for. The five bytes of version
+    // and CRC must also be followed by a nonempty Unicode name.
+    internal bool TryGetUnicodeName(byte[] headerName, out string unicodeName)
+    {
+        // A declared length beyond the data read is ignored like any other invalid field,
+        // so UnicodeName can never read past DataBytes.
+        if (
+            Length <= 5
+            || DataBytes.Length < Length
+            || Version != 1
+            || NameCrc32 != Crc32.Compute(headerName)
+        )
+        {
+            unicodeName = string.Empty;
+            return false;
+        }
+
+        unicodeName = UnicodeName;
+        return true;
     }
 }
 
@@ -101,15 +110,13 @@ internal sealed class Zip64ExtendedInformationExtraField : ExtraData
 
         if (uncompressedFileSize == uint.MaxValue)
         {
-            UncompressedSize = BinaryPrimitives.ReadInt64LittleEndian(
-                DataBytes.AsSpan(currentIndex)
-            );
+            UncompressedSize = ReadSize(DataBytes.AsSpan(currentIndex));
             currentIndex += 8;
         }
 
         if (compressedFileSize == uint.MaxValue)
         {
-            CompressedSize = BinaryPrimitives.ReadInt64LittleEndian(DataBytes.AsSpan(currentIndex));
+            CompressedSize = ReadSize(DataBytes.AsSpan(currentIndex));
             currentIndex += 8;
         }
 
@@ -130,6 +137,16 @@ internal sealed class Zip64ExtendedInformationExtraField : ExtraData
         {
             VolumeNumber = BinaryPrimitives.ReadUInt32LittleEndian(DataBytes.AsSpan(currentIndex));
         }
+    }
+
+    private static long ReadSize(ReadOnlySpan<byte> bytes)
+    {
+        var size = BinaryPrimitives.ReadUInt64LittleEndian(bytes);
+        if (size > long.MaxValue)
+        {
+            throw new InvalidFormatException("Zip64 entry size exceeds the supported range.");
+        }
+        return (long)size;
     }
 
     /// <summary>
@@ -196,13 +213,11 @@ internal sealed class UnixTimeExtraField : ExtraData
                 modifiedTime = DateTimeOffset.FromUnixTimeSeconds(modifiedEpochTime).UtcDateTime;
             }
 
-            if (isLastAccessTimeSpecified)
+            // The central directory copy holds only the modification time, while
+            // its flags still describe the local header. Treat a flagged time
+            // that is not present as missing instead of dropping all of them.
+            if (isLastAccessTimeSpecified && currentIndex + 4 <= DataBytes.Length)
             {
-                if (currentIndex + 4 > DataBytes.Length)
-                {
-                    return Tuple.Create<DateTime?, DateTime?, DateTime?>(null, null, null);
-                }
-
                 var lastAccessEpochTime = BinaryPrimitives.ReadInt32LittleEndian(
                     DataBytes.AsSpan(currentIndex, 4)
                 );
@@ -213,13 +228,8 @@ internal sealed class UnixTimeExtraField : ExtraData
                     .UtcDateTime;
             }
 
-            if (isCreationTimeSpecified)
+            if (isCreationTimeSpecified && currentIndex + 4 <= DataBytes.Length)
             {
-                if (currentIndex + 4 > DataBytes.Length)
-                {
-                    return Tuple.Create<DateTime?, DateTime?, DateTime?>(null, null, null);
-                }
-
                 var creationTimeEpochTime = BinaryPrimitives.ReadInt32LittleEndian(
                     DataBytes.AsSpan(currentIndex, 4)
                 );

@@ -143,18 +143,27 @@ public class LzmaWindowClampTests : TestBase
         }
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void Lzma_Limit_Reports_Effective_Window(bool lzma2)
+    [Fact]
+    public void Lzma_Limit_Reports_Effective_Window()
     {
         using var limits = new DictionarySizeLimitScope();
-        DictionarySizeLimits.Lzma = DictionarySizeLimits.Lzma2 = 4096;
-        var properties = lzma2 ? new byte[] { 40 } : new byte[] { 0x5D, 255, 255, 255, 255 };
+        DictionarySizeLimits.Lzma = 4096;
+        var properties = new byte[] { 0x5D, 255, 255, 255, 255 };
         var error = Assert.Throws<DictionarySizeLimitExceededException>(() =>
             LzmaStream.Create(properties, Stream.Null, -1, 8192)
         );
         Assert.Equal(8192, error.RequestedSize);
+    }
+
+    [Fact]
+    public void Lzma2_Declared_4GiB_Dictionary_Opens_Under_A_Small_History_Limit()
+    {
+        // LZMA2 limits retained history, not the declared dictionary: a 4 GiB
+        // declaration must not be rejected before any data is decoded.
+        using var limits = new DictionarySizeLimitScope();
+        DictionarySizeLimits.Lzma2 = 4096;
+        using var decoder = LzmaStream.Create(new byte[] { 40 }, Stream.Null, -1, 8192);
+        Assert.NotNull(decoder);
     }
 
     [Theory]

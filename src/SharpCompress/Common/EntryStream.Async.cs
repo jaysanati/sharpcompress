@@ -31,7 +31,7 @@ public partial class EntryStream
         {
             checksumStream.SkipValidationOnDispose();
         }
-        if (!(_completed || _reader.Cancelled))
+        if (ShouldSkipToEndOfEntry())
         {
             await SkipEntryAsync().ConfigureAwait(false);
         }

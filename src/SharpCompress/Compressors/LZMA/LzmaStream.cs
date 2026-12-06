@@ -107,7 +107,9 @@ public partial class LzmaStream : Stream, IStreamStack, IAsyncDisposable
 
             Properties = new byte[1];
             _availableBytes = 0;
-            _outWindow.Create(_dictionarySize);
+            // Keep the declared window for ring positions and match distances, but limit storage
+            // as history grows. A small stream need not fill its declared window.
+            _outWindow.Create(_dictionarySize, DictionarySizeLimits.Lzma2);
         }
     }
 
@@ -141,9 +143,9 @@ public partial class LzmaStream : Stream, IStreamStack, IAsyncDisposable
         }
         var declaredSize =
             property == 40 ? uint.MaxValue : (2L | (property & 1)) << ((property >> 1) + 11);
-        var size = GetEffectiveDictionarySize(declaredSize, outputSize);
-        DictionarySizeLimits.Validate(size, DictionarySizeLimits.Lzma2, "LZMA2");
-        return size;
+        // DictionarySizeLimits.Lzma2 bounds the retained history in OutWindow, not the
+        // declared dictionary, so a small stream with a large declared window still decodes.
+        return GetEffectiveDictionarySize(declaredSize, outputSize);
     }
 
     public static LzmaStream Create(

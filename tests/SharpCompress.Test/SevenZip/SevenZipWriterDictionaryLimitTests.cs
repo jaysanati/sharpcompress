@@ -69,9 +69,12 @@ public class SevenZipWriterDictionaryLimitTests
                 ReaderOptions.ForExternalStream
             );
             var entry = archive.Entries.Single();
+            // LZMA rejects the declared dictionary on open; LZMA2 limits retained history,
+            // so its error arrives once decoding needs more than the limit.
             Assert.Throws<DictionarySizeLimitExceededException>(() =>
             {
                 using var decoded = entry.OpenEntryStream();
+                decoded.CopyTo(Stream.Null);
             });
         }
         finally

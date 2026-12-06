@@ -47,13 +47,8 @@ internal sealed partial class GZipFilePart : FilePart
     }
 
     internal Stream WrapWithChecksumValidation(Stream source, string? entryName) =>
-        new GZipChecksumValidationStream(
-            source,
-            _stream,
-            entryName,
-            Crc,
-            UncompressedSize,
-            () => (_decompressor as DeflateStream)?.InputBuffer
+        new GZipChecksumValidationStream(source, _stream, entryName, Crc, UncompressedSize, () =>
+            (_decompressor as DeflateStream)?.InputBuffer
         );
 
     internal override Stream GetRawStream() => _stream;
@@ -95,7 +90,7 @@ internal sealed partial class GZipFilePart : FilePart
             throw new ZlibException("Bad GZIP header.");
         }
 
-        var timet = BinaryPrimitives.ReadInt32LittleEndian(header.Slice(4));
+        var timet = BinaryPrimitives.ReadUInt32LittleEndian(header.Slice(4));
         DateModified = TarHeader.EPOCH.AddSeconds(timet);
         if ((header[3] & 0x04) == 0x04)
         {

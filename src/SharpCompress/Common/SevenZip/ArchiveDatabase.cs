@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Linq;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using SharpCompress.Compressors.LZMA;
 using SharpCompress.Compressors.LZMA.Utilities;
@@ -291,9 +292,19 @@ internal partial class ArchiveDatabase
                 cancellationToken
             );
         }
-        catch
+        catch (Exception exception)
         {
             tempFile.Dispose();
+            // History limits are checked during decoding. Keep the same format error as
+            // sequential extraction when every failed worker reports a format error.
+            if (
+                exception is AggregateException aggregate
+                && aggregate.InnerExceptions.Count > 0
+                && aggregate.InnerExceptions.All(error => error is InvalidFormatException)
+            )
+            {
+                ExceptionDispatchInfo.Capture(aggregate.InnerExceptions[0]).Throw();
+            }
             throw;
         }
 

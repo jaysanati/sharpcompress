@@ -774,23 +774,24 @@ public class UtilityTests
     #region TrimNulls Tests
 
     [Fact]
-    public void TrimNulls_StringWithNulls_ReplacesAndTrims()
+    public void TrimNulls_StringWithNulls_EndsAtFirstNull()
     {
+        // Fields end at the first NUL; spaces are data and are kept.
         var input = "  hello\0world\0  ";
 
         var result = Utility.TrimNulls(input);
 
-        Assert.Equal("hello world", result);
+        Assert.Equal("  hello", result);
     }
 
     [Fact]
-    public void TrimNulls_StringWithoutNulls_TrimsWhitespace()
+    public void TrimNulls_StringWithoutNulls_KeepsWhitespace()
     {
         var input = "  hello world  ";
 
         var result = Utility.TrimNulls(input);
 
-        Assert.Equal("hello world", result);
+        Assert.Equal("  hello world  ", result);
     }
 
     [Fact]

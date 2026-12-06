@@ -419,15 +419,15 @@ public class CompressionBatch3Tests
     [Fact]
     public void Zip_InvalidExtraFields()
     {
+        // Short Unicode Path fields are ignored rather than rejected (APPNOTE 4.6.9).
         for (ushort length = 0; length < 5; length++)
         {
-            Assert.Throws<InvalidFormatException>(() =>
-                new ExtraUnicodePathExtraField(
-                    ExtraDataType.UnicodePathExtraField,
-                    length,
-                    new byte[length]
-                )
+            var unicodePath = new ExtraUnicodePathExtraField(
+                ExtraDataType.UnicodePathExtraField,
+                length,
+                new byte[length]
             );
+            Assert.False(unicodePath.TryGetUnicodeName(new byte[] { 65 }, out _));
         }
         var field = new Zip64ExtendedInformationExtraField(
             ExtraDataType.Zip64ExtendedInformationExtraField,

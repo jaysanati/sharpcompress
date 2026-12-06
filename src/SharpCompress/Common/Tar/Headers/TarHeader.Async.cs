@@ -67,7 +67,7 @@ internal sealed partial class TarHeader
                     .GetEncoding()
                     .GetByteCount(fullName.Substring(0, dirSeps[i]));
 #endif
-                if (count < 155)
+                if (count <= 155)
                 {
                     splitIndex = dirSeps[i];
                 }
@@ -87,21 +87,21 @@ internal sealed partial class TarHeader
             string namePrefix = fullName.Substring(0, splitIndex);
             string name = fullName.Substring(splitIndex + 1);
 
-            if (this.ArchiveEncoding.GetEncoding().GetByteCount(namePrefix) >= 155)
+            if (this.ArchiveEncoding.GetEncoding().GetByteCount(namePrefix) > 155)
             {
                 throw new InvalidFormatException(
                     $"Tar header USTAR format can not fit file name \"{fullName}\" of length {nameByteCount}! Try using GNU Tar format instead!"
                 );
             }
 
-            if (this.ArchiveEncoding.GetEncoding().GetByteCount(name) >= 100)
+            if (this.ArchiveEncoding.GetEncoding().GetByteCount(name) > 100)
             {
                 throw new InvalidFormatException(
                     $"Tar header USTAR format can not fit file name \"{fullName}\" of length {nameByteCount}! Try using GNU Tar format instead!"
                 );
             }
 
-            WriteStringBytes(ArchiveEncoding.Encode(namePrefix), buffer, 345, 100);
+            WriteStringBytes(ArchiveEncoding.Encode(namePrefix), buffer, 345, 155);
             WriteStringBytes(ArchiveEncoding.Encode(name), buffer, 100);
         }
         else
@@ -109,9 +109,8 @@ internal sealed partial class TarHeader
             WriteStringBytes(ArchiveEncoding.Encode(Name.NotNull("Name is null")), buffer, 100);
         }
 
-        WriteOctalBytes(Size, buffer, 124, 12);
-        var time = (long)(LastModifiedTime.ToUniversalTime() - EPOCH).TotalSeconds;
-        WriteOctalBytes(time, buffer, 136, 12);
+        WriteSize(buffer);
+        WriteModificationTime(buffer);
         buffer[156] = (byte)EntryType;
 
         WriteStringBytes(Encoding.ASCII.GetBytes("ustar"), buffer, 257, 6);
@@ -133,30 +132,20 @@ internal sealed partial class TarHeader
 
         WriteMetadata(buffer);
 
-        var nameByteCount = ArchiveEncoding
-            .GetEncoding()
-            .GetByteCount(Name.NotNull("Name is null"));
-        if (nameByteCount > 100)
+        var name = Name.NotNull("Name is null");
+        var longNamePayload = GetGnuLongNamePayload(name);
+        if (longNamePayload is not null)
         {
             WriteStringBytes("././@LongLink", buffer, 0, 100);
             buffer[156] = (byte)EntryType.LongName;
-            WriteOctalBytes(nameByteCount + 1, buffer, 124, 12);
+            WriteOctalBytes(longNamePayload.Length, buffer, 124, 12);
         }
         else
         {
-            WriteStringBytes(ArchiveEncoding.Encode(Name.NotNull("Name is null")), buffer, 100);
-            WriteOctalBytes(Size, buffer, 124, 12);
-            var time = (long)(LastModifiedTime.ToUniversalTime() - EPOCH).TotalSeconds;
-            WriteOctalBytes(time, buffer, 136, 12);
+            WriteStringBytes(ArchiveEncoding.Encode(name), buffer, 100);
+            WriteSize(buffer);
+            WriteModificationTime(buffer);
             buffer[156] = (byte)EntryType;
-
-            if (Size >= 0x1FFFFFFFF)
-            {
-                Span<byte> bytes12 = stackalloc byte[12];
-                BinaryPrimitives.WriteInt64BigEndian(bytes12.Slice(4), Size);
-                bytes12[0] |= 0x80;
-                bytes12.CopyTo(buffer.AsSpan(124));
-            }
         }
 
         var crc = RecalculateChecksum(buffer);
@@ -164,11 +153,12 @@ internal sealed partial class TarHeader
 
         await output.WriteAsync(buffer, 0, buffer.Length, cancellationToken).ConfigureAwait(false);
 
-        if (nameByteCount > 100)
+        if (longNamePayload is not null)
         {
-            await WriteLongFilenameHeaderAsync(output, cancellationToken).ConfigureAwait(false);
+            await WriteLongNamePayloadAsync(output, longNamePayload, cancellationToken)
+                .ConfigureAwait(false);
             Name = ArchiveEncoding.Decode(
-                ArchiveEncoding.Encode(Name.NotNull("Name is null")),
+                ArchiveEncoding.Encode(name),
                 0,
                 100 - ArchiveEncoding.GetEncoding().GetMaxByteCount(1)
             );
@@ -176,25 +166,23 @@ internal sealed partial class TarHeader
         }
     }
 
-    private async ValueTask WriteLongFilenameHeaderAsync(
+    private static async ValueTask WriteLongNamePayloadAsync(
         Stream output,
+        byte[] payload,
         CancellationToken cancellationToken
     )
     {
-        var nameBytes = ArchiveEncoding.Encode(Name.NotNull("Name is null"));
         await output
-            .WriteAsync(nameBytes, 0, nameBytes.Length, cancellationToken)
+            .WriteAsync(payload, 0, payload.Length, cancellationToken)
             .ConfigureAwait(false);
 
-        var numPaddingBytes = BLOCK_SIZE - (nameBytes.Length % BLOCK_SIZE);
-        if (numPaddingBytes == 0)
+        var paddingLength = GetPaddingLength(payload.Length);
+        if (paddingLength > 0)
         {
-            numPaddingBytes = BLOCK_SIZE;
+            await output
+                .WriteAsync(new byte[paddingLength], 0, paddingLength, cancellationToken)
+                .ConfigureAwait(false);
         }
-
-        await output
-            .WriteAsync(new byte[numPaddingBytes], 0, numPaddingBytes, cancellationToken)
-            .ConfigureAwait(false);
     }
 
     internal ValueTask<bool> ReadAsync(
@@ -273,7 +261,7 @@ internal sealed partial class TarHeader
                 break;
             }
 
-            Name = ArchiveEncoding.Decode(buffer, 0, 100).TrimNulls();
+            Name = DecodeNullTerminated(buffer, 0, 100);
             EntryType = entryType;
             Size = ReadSize(buffer);
             LinkName = null;
@@ -281,7 +269,7 @@ internal sealed partial class TarHeader
             // for symlinks, additionally read the linkname
             if (entryType == EntryType.SymLink || entryType == EntryType.HardLink)
             {
-                LinkName = ArchiveEncoding.Decode(buffer, 157, 100).TrimNulls();
+                LinkName = DecodeNullTerminated(buffer, 157, 100);
             }
 
             Metadata = new TarEntryMetadata
@@ -299,7 +287,7 @@ internal sealed partial class TarHeader
             // GNU magic is "ustar ": its prefix area contains other metadata.
             if (buffer.AsSpan(257, 6).SequenceEqual("ustar\0"u8))
             {
-                var namePrefix = ArchiveEncoding.Decode(buffer, 345, 155).TrimNulls();
+                var namePrefix = DecodeNullTerminated(buffer, 345, 155);
 
                 if (!string.IsNullOrEmpty(namePrefix))
                 {
@@ -354,7 +342,7 @@ internal sealed partial class TarHeader
             )
             .ConfigureAwait(false);
 
-        return ArchiveEncoding.Decode(nameBytes, 0, nameBytes.Length).TrimNulls();
+        return DecodeNullTerminated(nameBytes, 0, nameBytes.Length);
     }
 
     private async ValueTask ReadPaxMetadataAsync(

@@ -272,8 +272,9 @@ internal static class Lzma2ParallelDecoder
     {
         ThrowHelper.ThrowIfNull(bufferPool);
 
-        // Reject folder-wide properties here, not inside workers where Parallel
-        // would wrap the format exception in AggregateException.
+        // Reject invalid folder-wide properties here, not inside workers where Parallel
+        // would wrap the format exception in AggregateException. The history limit is
+        // checked by each worker while decoding.
         foreach (var block in blocks)
         {
             LzmaStream.GetLzma2DictionarySize(lzma2Props[0], block.UnpackLen);
@@ -443,8 +444,8 @@ internal static class Lzma2ParallelDecoder
                 return true;
             }
 
-            var buffer =
-                _buffer ?? throw new ObjectDisposedException(nameof(RandomAccessBlockStream));
+            var buffer = _buffer
+                ?? throw new ObjectDisposedException(nameof(RandomAccessBlockStream));
             var requested = (int)Math.Min(buffer.Length, _length - _position);
             var total = 0;
             while (total < requested)

@@ -434,12 +434,13 @@ DictionarySizeLimits.Rar5 = 256L << 20;
 | `Rar4` | 4 MiB (the RAR4 format maximum) |
 | `Rar5` | 64 MiB |
 | `Lzma` (raw LZMA, LZip, ZIP, 7z) | 64 MiB |
-| `Lzma2` (XZ, 7z) | 64 MiB |
+| `Lzma2` (retained history in XZ, 7z) | 64 MiB |
 | `Ppmd` (ZIP, 7z, RAR models) | 64 MiB |
 | `ZStandard` (streaming windows) | 128 MiB |
 
-Limits are read directly by the shared codecs before dictionary/model allocation,
-so Archive, Reader, direct decoder, sync, and async paths use the same settings.
+Limits are read directly by the shared codecs, so Archive, Reader, direct decoder,
+sync, and async paths use the same settings. LZMA2 checks the retained history
+before growing the dictionary, rather than rejecting a large declared window.
 No reader options or decoder overloads are needed. Settings require positive values;
 invalid assignments throw `ArgumentOutOfRangeException` without changing the setting.
 Configured-limit rejections throw `DictionarySizeLimitExceededException`, a sealed
@@ -510,7 +511,7 @@ var sfx = ReaderOptions.ForSelfExtractingArchive("password");
 // Faster detection when the container is known
 var hinted = ReaderOptions.ForExternalStream.WithExtensionHint("tar.gz");
 
-// Increase for non-seekable streams with large detection probes, such as SFX RAR
+// Override the rewind buffer for a non-seekable stream with a large detection probe
 var buffered = ReaderOptions.ForExternalStream.WithRewindableBufferSize(1_048_576);
 
 // Opt in to formats' optional parallel decode (e.g. 7-Zip's automatic parallel LZMA2
@@ -533,6 +534,12 @@ var extractionOptions = new ExtractionOptions
 // - file path / FileInfo overloads use LeaveStreamOpen = false
 // - stream overloads use LeaveStreamOpen = true
 ```
+
+`LookForHeader` searches for embedded RAR signatures up to 4 MiB from the starting
+position and 7z signatures up to 8 MiB on seekable streams. For non-seekable reader
+auto-detection with `LookForHeader` enabled, leave `RewindableBufferSize` unset to
+use the larger default. If you set it explicitly, it must cover the RAR prefix
+and signature.
 
 Alternative: traditional object initializer:
 
@@ -741,6 +748,10 @@ using (var archive = ZipArchive.OpenArchive("file.zip"))
 
 `CheckCrc` validates archive-level payload checksums when the format stores reliable metadata, such as ZIP CRC32 values. Formats without payload checksums skip this validation. Decompressor integrity checks that are required to decode a stream may still fail even when `CheckCrc` is disabled.
 
+Set `MaxEntryBytes` to cap each entry's output and `MaxTotalBytes` to cap the combined output of a single extraction call. These options apply to sync and async archive and reader extraction methods that accept `ExtractionOptions`, including archive-entry `WriteTo` overloads that write to a stream. Both accept non-negative byte counts and default to `null` (unlimited). A limit of zero permits empty entries.
+
+The limits count payload bytes actually copied, not archive-reported sizes. Exceeding a limit throws `ExtractionException` before writing beyond it. Extraction is not rolled back: completed files and a partial file may remain. A forward-only reader is cancelled on a limit failure and cannot continue. Limits do not cap the number of files, decoder memory, or disk space used by filesystem metadata.
+
 WinZip AES authentication is always checked, including when `CheckCrc` is disabled. Complete or dispose entry streams to verify authentication; plaintext returned before completion must not be treated as authenticated. Invalid authentication tags throw `InvalidFormatException`, and missing ciphertext or tag bytes throw `IncompleteArchiveException`.
 
 7z archive and reader entry streams always validate a defined CRC32 when the declared entry size is reached, including when extraction options set `CheckCrc = false`. A mismatch throws `SharpCompress.Common.ChecksumMismatchException`, derived from `InvalidFormatException`, with a public `ChecksumMismatchException(string message)` constructor. For AES-encrypted folders the message notes that the password may be wrong; CRC failure cannot distinguish a wrong password from damaged data. A folder ending before the declared entry size throws `EndOfStreamException`, even when no CRC is defined. Stopping early and disposing does not validate the unread payload. These rules apply to synchronous and asynchronous reads and extraction helpers.
@@ -755,7 +766,7 @@ When using `SymbolicLinkHandler`, directory extraction rejects link targets outs
 
 ```text
 ReaderOptions: open-time behavior (password, encoding, stream ownership)
-ExtractionOptions: extract-time behavior (overwrite, paths, timestamps, attributes, symlinks)
+ExtractionOptions: extract-time behavior (overwrite, paths, timestamps, attributes, symlinks, output limits)
 WriterOptions: write-time behavior (compression type/level, encoding, stream ownership)
 ZipWriterEntryOptions: per-entry ZIP overrides (compression, level, timestamps, comments, zip64)
 ```

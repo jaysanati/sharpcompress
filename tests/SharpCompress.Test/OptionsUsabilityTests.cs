@@ -444,12 +444,12 @@ public class OptionsUsabilityTests : TestBase
         var options = ReaderOptions.ForSelfExtractingArchive("password");
         Assert.True(options.LookForHeader);
         Assert.Equal("password", options.Password);
-        Assert.Equal(1_048_576, options.RewindableBufferSize);
+        Assert.Equal(4 * 1024 * 1024 + 8, options.RewindableBufferSize);
 
         var noPassword = ReaderOptions.ForSelfExtractingArchive();
         Assert.True(noPassword.LookForHeader);
         Assert.Null(noPassword.Password);
-        Assert.Equal(1_048_576, noPassword.RewindableBufferSize);
+        Assert.Equal(4 * 1024 * 1024 + 8, noPassword.RewindableBufferSize);
     }
 
     private sealed class TestArchiveEntry(Stream source) : IArchiveEntry
@@ -540,10 +540,8 @@ public class OptionsUsabilityTests : TestBase
         public EntryStream OpenEntryStream()
         {
             Source.Position = 0;
-            return new TrackingEntryStream(
-                this,
-                Source,
-                bufferSize => EntryStreamCopyBufferSize = bufferSize
+            return new TrackingEntryStream(this, Source, bufferSize =>
+                EntryStreamCopyBufferSize = bufferSize
             );
         }
 
